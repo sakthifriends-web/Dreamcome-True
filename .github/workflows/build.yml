@@ -1,0 +1,318 @@
+name: Build Dream Come True APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+      
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          
+      - name: Generate Blank App
+        run: flutter create dream_app
+          
+      - name: Inject Configuration
+        run: |
+          cat << 'EOF' > dream_app/pubspec.yaml
+          name: dream_come_true
+          description: Attendance App
+          publish_to: 'none'
+          version: 1.0.0+1
+          environment:
+            sdk: '>=3.0.0 <4.0.0'
+          dependencies:
+            flutter:
+              sdk: flutter
+            shared_preferences: ^2.2.2
+          flutter:
+            uses-material-design: true
+          EOF
+          
+      - name: Inject App Code
+        run: |
+          cat << 'EOF' > dream_app/lib/main.dart
+          import 'package:flutter/material.dart';
+          import 'package:shared_preferences/shared_preferences.dart';
+          import 'dart:convert';
+
+          void main() {
+            runApp(const DreamComeTrueApp());
+          }
+
+          class DreamComeTrueApp extends StatelessWidget {
+            const DreamComeTrueApp({super.key});
+
+            @override
+            Widget build(BuildContext context) {
+              return MaterialApp(
+                title: 'Dream Come True',
+                theme: ThemeData(
+                  primarySwatch: Colors.deepPurple,
+                  appBarTheme: const AppBarTheme(
+                    backgroundColor: Colors.deepPurple,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+                home: const SpreadsheetScreen(),
+                debugShowCheckedModeBanner: false,
+              );
+            }
+          }
+
+          class AttendanceRecord {
+            String? student;
+            String? subject;
+            String? standard;
+            String status;
+            String date;
+            String time;
+            String? professor;
+
+            AttendanceRecord({
+              this.student,
+              this.subject,
+              this.standard,
+              this.status = 'Present',
+              required this.date,
+              required this.time,
+              this.professor,
+            });
+
+            Map<String, dynamic> toJson() => {
+                  'student': student,
+                  'subject': subject,
+                  'standard': standard,
+                  'status': status,
+                  'date': date,
+                  'time': time,
+                  'professor': professor,
+                };
+
+            factory AttendanceRecord.fromJson(Map<String, dynamic> json) => AttendanceRecord(
+                  student: json['student'],
+                  subject: json['subject'],
+                  standard: json['standard'],
+                  status: json['status'],
+                  date: json['date'],
+                  time: json['time'],
+                  professor: json['professor'],
+                );
+          }
+
+          class SpreadsheetScreen extends StatefulWidget {
+            const SpreadsheetScreen({super.key});
+
+            @override
+            State<SpreadsheetScreen> createState() => _SpreadsheetScreenState();
+          }
+
+          class _SpreadsheetScreenState extends State<SpreadsheetScreen> {
+            List<String> students = ['Aarav Sharma', 'Diya Patel', 'Rohan Iyer'];
+            List<String> subjects = ['Mathematics', 'Physics', 'Chemistry'];
+            List<String> standards = ['11th', '12th'];
+            List<String> professors = ['Mr. Kumar', 'Mrs. Anita'];
+            final List<String> statuses = ['Present', 'Absent'];
+
+            List<AttendanceRecord> records = [];
+
+            @override
+            void initState() {
+              super.initState();
+              _loadData();
+            }
+
+            Future<void> _saveData() async {
+              final prefs = await SharedPreferences.getInstance();
+              List<String> jsonList = records.map((r) => jsonEncode(r.toJson())).toList();
+              await prefs.setStringList('attendance_data', jsonList);
+              
+              await prefs.setStringList('students_list', students);
+              await prefs.setStringList('subjects_list', subjects);
+              await prefs.setStringList('professors_list', professors);
+            }
+
+            Future<void> _loadData() async {
+              final prefs = await SharedPreferences.getInstance();
+              
+              setState(() {
+                if (prefs.getStringList('students_list') != null) students = prefs.getStringList('students_list')!;
+                if (prefs.getStringList('subjects_list') != null) subjects = prefs.getStringList('subjects_list')!;
+                if (prefs.getStringList('professors_list') != null) professors = prefs.getStringList('professors_list')!;
+
+                List<String>? jsonList = prefs.getStringList('attendance_data');
+                if (jsonList != null && jsonList.isNotEmpty) {
+                  records = jsonList.map((j) => AttendanceRecord.fromJson(jsonDecode(j))).toList();
+                } else {
+                  _addNewRow(save: false);
+                }
+              });
+            }
+
+            void _addNewRow({bool save = true}) {
+              setState(() {
+                DateTime now = DateTime.now();
+                records.add(AttendanceRecord(
+                  student: students.isNotEmpty ? students[0] : null,
+                  subject: subjects.isNotEmpty ? subjects[0] : null,
+                  standard: standards.isNotEmpty ? standards[0] : null,
+                  professor: professors.isNotEmpty ? professors[0] : null,
+                  date: "${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}",
+                  time: "${TimeOfDay.now().hour}:${TimeOfDay.now().minute.toString().padLeft(2, '0')}",
+                ));
+              });
+              if (save) _saveData();
+            }
+
+            void _deleteRow(int index) {
+              setState(() {
+                records.removeAt(index);
+              });
+              _saveData();
+            }
+
+            Future<void> _handleDropdownChange(
+                String? newValue, List<String> list, Function(String) updateRecord) async {
+              if (newValue == '+ Add New') {
+                TextEditingController controller = TextEditingController();
+                await showDialog(
+                  context: context,
+                  builder: (context) {
+                    return AlertDialog(
+                      title: const Text('Add New Item'),
+                      content: TextField(controller: controller, decoration: const InputDecoration(hintText: 'Type here...')),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                        ElevatedButton(
+                          onPressed: () {
+                            if (controller.text.isNotEmpty) {
+                              setState(() {
+                                list.insert(0, controller.text);
+                                updateRecord(controller.text);
+                              });
+                              _saveData();
+                              Navigator.pop(context);
+                            }
+                          },
+                          child: const Text('Add'),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              } else if (newValue != null) {
+                setState(() {
+                  updateRecord(newValue);
+                });
+                _saveData();
+              }
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                appBar: AppBar(
+                  title: const Text('Dream Come True'),
+                  centerTitle: true,
+                ),
+                body: SingleChildScrollView(
+                  scrollDirection: Axis.vertical,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: DataTable(
+                      headingRowColor: MaterialStateProperty.all(Colors.deepPurple.shade50),
+                      columns: const [
+                        DataColumn(label: Text('Student', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Subject', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Standard', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Date', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Time', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Professor', style: TextStyle(fontWeight: FontWeight.bold))),
+                        DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold))),
+                      ],
+                      rows: List<DataRow>.generate(
+                        records.length,
+                        (index) {
+                          final record = records[index];
+                          return DataRow(
+                            cells: [
+                              DataCell(_buildDropdown(record.student, students, (val) => _handleDropdownChange(val, students, (newVal) => record.student = newVal))),
+                              DataCell(_buildDropdown(record.subject, subjects, (val) => _handleDropdownChange(val, subjects, (newVal) => record.subject = newVal))),
+                              DataCell(_buildDropdown(record.standard, standards, (val) => _handleDropdownChange(val, standards, (newVal) => record.standard = newVal))),
+                              DataCell(DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: record.status,
+                                  items: statuses.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+                                  onChanged: (val) {
+                                    setState(() => record.status = val!);
+                                    _saveData();
+                                  },
+                                ),
+                              )),
+                              DataCell(Text(record.date)),
+                              DataCell(Text(record.time)),
+                              DataCell(_buildDropdown(record.professor, professors, (val) => _handleDropdownChange(val, professors, (newVal) => record.professor = newVal))),
+                              DataCell(IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => _deleteRow(index))),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                floatingActionButton: FloatingActionButton.extended(
+                  onPressed: () => _addNewRow(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add Row'),
+                  backgroundColor: Colors.deepPurple,
+                ),
+              );
+            }
+
+            Widget _buildDropdown(String? currentValue, List<String> items, Function(String?) onChanged) {
+              List<String> dropdownItems = List.from(items)..add('+ Add New');
+              if (currentValue != null && !dropdownItems.contains(currentValue)) currentValue = null;
+
+              return DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: currentValue,
+                  items: dropdownItems.map((String value) {
+                    return DropdownMenuItem<String>(
+                      value: value,
+                      child: Text(
+                        value,
+                        style: TextStyle(
+                          fontWeight: value == '+ Add New' ? FontWeight.bold : FontWeight.normal,
+                          color: value == '+ Add New' ? Colors.deepPurple : Colors.black,
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                  onChanged: onChanged,
+                ),
+              );
+            }
+          }
+          EOF
+          
+      - name: Build APK
+        run: |
+          cd dream_app
+          flutter pub get
+          flutter build apk --release
+          
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DreamComeTrue-APK
+          path: dream_app/build/app/outputs/flutter-apk/app-release.apk
